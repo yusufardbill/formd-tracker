@@ -1,0 +1,64 @@
+{
+  "title": "SEC Form D Funding Signals",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "incremental": {
+      "title": "Only new filings since the last run",
+      "type": "boolean",
+      "description": "Remembers the last processed day in your account and continues from there. Ideal for scheduled daily runs. Turn off to always use the default window or the start date below.",
+      "default": true
+    },
+    "sinceDate": {
+      "title": "Start date (YYYY-MM-DD)",
+      "type": "string",
+      "description": "Optional. Process filings from this date (US Eastern time). Windows are capped at the last 14 days per run.",
+      "editor": "textfield"
+    },
+    "maxItems": {
+      "title": "Max results",
+      "type": "integer",
+      "description": "Upper bound on results per run. Also acts as a cost cap.",
+      "default": 100,
+      "minimum": 1,
+      "maximum": 10000
+    },
+    "excludeFunds": {
+      "title": "Exclude pooled investment funds",
+      "type": "boolean",
+      "description": "Hedge funds, PE and VC funds file Form D too. Keep this on to focus on operating companies.",
+      "default": true
+    },
+    "includeAmendments": {
+      "title": "Include amendments (Form D/A)",
+      "type": "boolean",
+      "description": "Amendments update earlier filings and are excluded by default.",
+      "default": false
+    },
+    "industryGroups": {
+      "title": "Industry filter",
+      "type": "array",
+      "description": "Keep filings whose industry group contains any of these words, e.g. technology, biotechnology, health care.",
+      "editor": "stringList"
+    },
+    "states": {
+      "title": "Issuer state filter",
+      "type": "array",
+      "description": "Two-letter issuer state codes, e.g. CA, NY, TX.",
+      "editor": "stringList"
+    },
+    "minOfferingAmountUsd": {
+      "title": "Minimum offering size (USD)",
+      "type": "integer",
+      "description": "Skip filings with a smaller total offering amount. Filings without a numeric amount are skipped when this is set.",
+      "default": 0,
+      "minimum": 0
+    },
+    "includeRelatedPersons": {
+      "title": "Include related persons (names and roles)",
+      "type": "boolean",
+      "description": "Adds executive and director names as listed in the filing. These are personal data; use them in line with the laws that apply to you.",
+      "default": false
+    }
+  }
+}

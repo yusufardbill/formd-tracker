@@ -1,0 +1,4 @@
+storage
+.git
+*_test.go
+DEPLOY_ID.md

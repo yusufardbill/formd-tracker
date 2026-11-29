@@ -1,0 +1,124 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Input adalah bentuk mentah dari INPUT (sesuai .actor/input_schema.json).
+type Input struct {
+	SinceDate             string   `json:"sinceDate"`
+	Incremental           *bool    `json:"incremental"`
+	MaxItems              int      `json:"maxItems"`
+	ExcludeFunds          *bool    `json:"excludeFunds"`
+	IncludeAmendments     bool     `json:"includeAmendments"`
+	IndustryGroups        []string `json:"industryGroups"`
+	States                []string `json:"states"`
+	MinOfferingAmountUsd  int64    `json:"minOfferingAmountUsd"`
+	IncludeRelatedPersons bool     `json:"includeRelatedPersons"`
+}
+
+// Config adalah Input yang sudah diberi default dan divalidasi.
+type Config struct {
+	SinceDate             time.Time // zero = tidak diisi
+	Incremental           bool
+	MaxItems              int
+	ExcludeFunds          bool
+	IncludeAmendments     bool
+	IndustryGroups        []string // lowercase
+	States                map[string]bool
+	MinOfferingAmountUsd  int64
+	IncludeRelatedPersons bool
+}
+
+const (
+	defaultMaxItems = 100
+	hardMaxItems    = 10000
+)
+
+func parseConfig(raw []byte) (Config, error) {
+	var in Input
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return Config{}, fmt.Errorf("JSON rusak: %w", err)
+		}
+	}
+
+	cfg := Config{
+		Incremental:           true,
+		ExcludeFunds:          true,
+		IncludeAmendments:     in.IncludeAmendments,
+		IncludeRelatedPersons: in.IncludeRelatedPersons,
+		MinOfferingAmountUsd:  in.MinOfferingAmountUsd,
+		MaxItems:              in.MaxItems,
+	}
+	if in.Incremental != nil {
+		cfg.Incremental = *in.Incremental
+	}
+	if in.ExcludeFunds != nil {
+		cfg.ExcludeFunds = *in.ExcludeFunds
+	}
+	if cfg.MaxItems <= 0 {
+		cfg.MaxItems = defaultMaxItems
+	}
+	if cfg.MaxItems > hardMaxItems {
+		cfg.MaxItems = hardMaxItems
+	}
+	if cfg.MinOfferingAmountUsd < 0 {
+		return Config{}, fmt.Errorf("minOfferingAmountUsd tidak boleh negatif")
+	}
+
+	if s := strings.TrimSpace(in.SinceDate); s != "" {
+		t, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			return Config{}, fmt.Errorf("sinceDate harus berformat YYYY-MM-DD, dapat %q", s)
+		}
+		cfg.SinceDate = t
+	}
+
+	for _, g := range in.IndustryGroups {
+		if g = strings.ToLower(strings.TrimSpace(g)); g != "" {
+			cfg.IndustryGroups = append(cfg.IndustryGroups, g)
+		}
+	}
+	if len(in.States) > 0 {
+		cfg.States = map[string]bool{}
+		for _, s := range in.States {
+			if s = strings.ToUpper(strings.TrimSpace(s)); s != "" {
+				cfg.States[s] = true
+			}
+		}
+	}
+	return cfg, nil
+}
+
+// match menerapkan filter input ke satu record.
+func (c Config) match(r *Record) bool {
+	if c.ExcludeFunds && r.IsPooledInvestmentFund {
+		return false
+	}
+	if len(c.IndustryGroups) > 0 {
+		g := strings.ToLower(r.IndustryGroup)
+		ok := false
+		for _, want := range c.IndustryGroups {
+			if strings.Contains(g, want) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	if c.States != nil && !c.States[strings.ToUpper(r.State)] {
+		return false
+	}
+	if c.MinOfferingAmountUsd > 0 {
+		if r.TotalOfferingAmountUsd == nil || *r.TotalOfferingAmountUsd < c.MinOfferingAmountUsd {
+			return false
+		}
+	}
+	return true
+}

@@ -1,0 +1,87 @@
+# Panduan deploy (untuk Ucup)
+
+Project ini Actor Apify murni Go, tanpa dependensi luar (stdlib saja). Karena tidak ada SDK Go resmi,
+kontrak platform (input, dataset, state, batas biaya) dipanggil langsung lewat REST API di `apify.go`.
+
+## Yang sudah diuji, dan yang BELUM
+
+Sudah diuji di sandbox (`go test -race` lolos, plus smoke test binary lawan server SEC palsu):
+- parsing index harian, parsing XML Form D (dari sampel sintetis), filter, incremental, batas item
+- klien Apify lawan server palsu: input, push dataset, named store untuk state, hitung sisa budget
+- run kedua tidak menduplikasi, partial day tidak melompati state, skema berubah = run gagal dan state aman
+
+**Belum terverifikasi (sandbox tidak bisa menjangkau sec.gov, diblokir kebijakan jaringan):**
+1. Parser belum pernah melihat Form D asli. Struktur XML saya tulis dari pengetahuan skema, bukan dari sampel SEC.
+2. Format `form.YYYYMMDD.idx` dan path `daily-index/YYYY/QTRn/` dari ingatan dan dokumentasi SEC yang
+   hanya menyebut folder `daily-index`.
+3. Apakah event `apify-default-dataset-item` tertagih otomatis saat push lewat REST (dokumen hanya
+   menyebut `pushData()` di SDK).
+4. Named store untuk state mungkin ditolak di mode "limited permissions". Kalau ditolak, Actor tetap
+   jalan tanpa incremental dan mencatat WARN.
+5. `Dockerfile` belum di-build di sini. Key `minMemoryMbytes`/`maxMemoryMbytes` di `actor.json` juga
+   belum dicek ke validator Apify.
+
+## Langkah 1: smoke test ke SEC asli di laptop lo (10 menit)
+
+```bash
+cd formd-tracker
+export SEC_USER_AGENT="Billy billya749@gmail.com"   # wajib email asli, ini identitas ke SEC
+mkdir -p storage/key_value_stores/default
+echo '{"maxItems":20,"sinceDate":"2026-11-25","incremental":false}' > storage/key_value_stores/default/INPUT.json
+go run .
+```
+
+Hasil ada di `storage/datasets/default/*.json`. Cek:
+- `companyName`, `state`, `industryGroup` terisi, dan `totalOfferingAmountUsd` ada angkanya.
+- Log tidak penuh `WARN ... entityName kosong` atau `blok <edgarSubmission> tidak ditemukan`.
+
+Kalau banyak WARN: ambil satu filing mentah (`https://www.sec.gov/Archives/edgar/data/<CIK>/<ACCESSION>.txt`),
+kirim ke gw, parser tinggal disesuaikan. Kalau SEC membalas 403: periksa User-Agent dan jangan naikkan rate.
+Run akan sengaja gagal bila >50% filing gagal diparse, supaya data jelek tidak ikut dijual.
+
+## Langkah 2: push ke Apify
+
+```bash
+npm i -g apify-cli
+apify login
+apify push
+```
+
+Di Console, Actor > Settings > Environment variables: ganti `SEC_USER_AGENT` dengan nama dan email asli lo.
+Tanpa itu Actor sengaja berhenti dengan pesan error yang jelas.
+
+## Langkah 3: monetisasi (Pay per event)
+
+- Pakai event bawaan `apify-default-dataset-item` sebagai event utama. Setiap item yang masuk dataset
+  otomatis ditagih, jadi kode tidak perlu memanggil charge manual.
+- Harga awal saran gw: sekitar $0.005 sampai $0.01 per record. Kompetitor di niche ini dari $0.004
+  (leads sederhana) sampai $0.08 (funding tracker dengan pengayaan). Mulai rendah, naikkan setelah ada user.
+- **Verifikasi tagihan di run pertama**: jalankan dengan `maxItems: 5` dan lihat baris log
+  `chargedEventCounts:` di akhir. Harus ada `apify-default-dataset-item: 5`. Kalau kosong, asumsi nomor 3
+  di atas salah dan kita pindah ke charge manual lewat `POST /v2/actor-runs/:runId/charge`
+  (wajib header `idempotency-key`, dan platform tidak mengecek batas biaya user untuk endpoint itu).
+- Actor sudah menjaga batas biaya user: sisa budget dihitung dari `options.maxTotalChargeUsd` dan
+  harga event, lalu jumlah item dipotong. Untuk harga bertingkat dipakai tier tertinggi (konservatif).
+
+## Langkah 4: listing Store
+
+- Isi title dan description (SEO) dengan kata yang dicari orang: "startup funding", "SEC Form D", "funding leads".
+- README.md di root sudah siap dipakai sebagai deskripsi.
+- Kategori: Lead generation, Financial data (cek nama persisnya di Console).
+- Jadwalkan run harian sendiri sebagai contoh, dan perhatikan tab Issues dari user.
+
+## Struktur kode
+
+| File | Isi |
+|---|---|
+| `main.go` | alur run, jendela tanggal (waktu New York), state, penjaga skema berubah |
+| `sec.go` | klien SEC: 5 request/detik, retry, User-Agent, parser index harian |
+| `formd.go` | XML Form D menjadi record |
+| `apify.go` | penyimpanan: Apify REST dan mode lokal, hitung sisa budget |
+| `input.go` | default dan validasi input, filter |
+| `*_test.go` | 20-an tes. Sampel XML di `formd_test.go` sintetis |
+
+## Ide v2 (jangan dikerjakan sebelum ada user)
+
+Pengayaan domain website perusahaan, webhook alert, dan filter investor. Itu yang bikin harga bisa naik
+seperti kompetitor $0.08, tapi tunggu bukti bahwa ada yang pakai versi dasar dulu.

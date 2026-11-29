@@ -1,0 +1,14 @@
+{
+  "actorSpecification": 1,
+  "name": "sec-form-d-funding-signals",
+  "title": "SEC Form D Funding Signals: New Startup Funding Filings",
+  "description": "Fresh US startup funding signals from SEC Form D filings: company, state, industry, offering size and amount sold. Incremental, filterable, no API key.",
+  "version": "0.1",
+  "buildTag": "latest",
+  "input": "./input_schema.json",
+  "minMemoryMbytes": 128,
+  "maxMemoryMbytes": 512,
+  "environmentVariables": {
+    "SEC_USER_AGENT": "REPLACE_ME (nama dan email kontak, wajib oleh SEC)"
+  }
+}
