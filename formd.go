@@ -33,6 +33,10 @@ type Record struct {
 	FilingURL              string   `json:"filingUrl"`
 	RelatedPersons         []Person `json:"relatedPersons,omitempty"`
 	ScrapedAt              string   `json:"scrapedAt"`
+
+	// Kode mentah stateOrCountry dari filing (mis. "Z4"). Tidak ikut output,
+	// dipakai filter states supaya input kode tetap cocok setelah State dinormalisasi.
+	stateCode string
 }
 
 type Person struct {
@@ -115,7 +119,8 @@ func parseFormD(raw []byte, f Filing, includePersons bool, now time.Time) (*Reco
 		EntityType:             strings.TrimSpace(pi.EntityType),
 		JurisdictionOfInc:      strings.TrimSpace(pi.JurisdictionOfInc),
 		City:                   strings.TrimSpace(pi.IssuerAddress.City),
-		State:                  strings.TrimSpace(pi.IssuerAddress.StateOrCountry),
+		State:                  normalizeState(pi.IssuerAddress.StateOrCountry),
+		stateCode:              strings.TrimSpace(pi.IssuerAddress.StateOrCountry),
 		IndustryGroup:          strings.TrimSpace(od.IndustryGroup),
 		TotalOfferingAmountUsd: parseAmount(od.TotalOffering),
 		TotalAmountSoldUsd:     parseAmount(od.TotalSold),
@@ -139,7 +144,7 @@ func parseFormD(raw []byte, f Filing, includePersons bool, now time.Time) (*Reco
 		rec.InvestorsCount = &n
 	}
 
-	// Nama orang = data pribadi, jadi hanya diisi kalau diminta eksplisit.
+	// Hanya nama dan peran. Alamat/telepon orang sengaja tidak diambil.
 	if includePersons {
 		for _, p := range sub.RelatedPersonsList.Persons {
 			name := strings.Join(strings.Fields(p.First+" "+p.Middle+" "+p.Last), " ")
@@ -150,6 +155,32 @@ func parseFormD(raw []byte, f Filing, includePersons bool, now time.Time) (*Reco
 		}
 	}
 	return rec, nil
+}
+
+// normalizeState mengubah kode non-US EDGAR (mis. "Z4", "A1") menjadi nama terbaca
+// sesuai daftar resmi SEC (statecodes.go). Kode US dan kode tak dikenal dikembalikan apa adanya.
+func normalizeState(code string) string {
+	code = strings.TrimSpace(code)
+	if name, ok := edgarNonUSCodes[strings.ToUpper(code)]; ok {
+		return name
+	}
+	return code
+}
+
+// XML Form D hanya menyimpan sub-tipe industri, bukan grup induknya (dicek di filing asli).
+// Daftar sub-tipe grup "Real Estate" diambil dari Form D resmi (sec.gov/files/formd.pdf, Item 4).
+// Dicocokkan persis, supaya "Commercial Banking" (grup Banking) tidak ikut.
+var realEstateSubtypes = map[string]bool{
+	"commercial":        true,
+	"construction":      true,
+	"reits and finance": true,
+	"residential":       true,
+	"other real estate": true,
+}
+
+func isRealEstate(industryGroup string) bool {
+	g := strings.ToLower(strings.TrimSpace(industryGroup))
+	return realEstateSubtypes[strings.ReplaceAll(g, "&", "and")]
 }
 
 // parseAmount mengubah "5,000,000" menjadi 5000000. "Indefinite" atau kosong -> nil.

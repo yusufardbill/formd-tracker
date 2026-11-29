@@ -70,6 +70,21 @@ Tanpa itu Actor sengaja berhenti dengan pesan error yang jelas.
 - Kategori: Lead generation, Financial data (cek nama persisnya di Console).
 - Jadwalkan run harian sendiri sebagai contoh, dan perhatikan tab Issues dari user.
 
+## Perubahan default (versi kualitas data)
+
+Default baru ini **mengubah hasil run dibanding versi sebelumnya**: jumlah item per hari akan turun,
+dan user lama yang tidak mengisi field ini akan melihat perbedaan tanpa mengubah input.
+
+- `minOfferingAmountUsd`: default jadi **100000** (sebelumnya 0). Filing dengan jumlah "Indefinite"/kosong
+  sekarang **tidak** dibuang (sebelumnya ikut terbuang kalau filter diisi).
+- `excludeRealEstate` (baru): default **true**. XML Form D hanya menyimpan sub-tipe industri, jadi yang dicocokkan
+  persis adalah sub-tipe grup Real Estate dari Form D resmi: Commercial, Construction, REITS and Finance,
+  Residential, Other Real Estate. "Commercial Banking" tidak ikut terbuang.
+- `includeRelatedPersons`: default jadi **true**. Hanya nama dan peran, tanpa alamat/telepon.
+- `state`: kode non-US EDGAR (mis. `Z4`, `A1`) sekarang ditulis sebagai nama dari daftar resmi SEC
+  (`statecodes.go`). Filter `states` cocok ke kode mentah maupun nama itu.
+- Log akhir run sekarang menyebut jumlah filing yang tidak lolos filter, dan berapa di antaranya real estate.
+
 ## Struktur kode
 
 | File | Isi |
@@ -79,6 +94,7 @@ Tanpa itu Actor sengaja berhenti dengan pesan error yang jelas.
 | `formd.go` | XML Form D menjadi record |
 | `apify.go` | penyimpanan: Apify REST dan mode lokal, hitung sisa budget |
 | `input.go` | default dan validasi input, filter |
+| `statecodes.go` | kode state/negara non-US EDGAR, hasil script dari daftar resmi SEC |
 | `*_test.go` | 20-an tes. Sampel XML di `formd_test.go` sintetis |
 
 ## Ide v2 (jangan dikerjakan sebelum ada user)

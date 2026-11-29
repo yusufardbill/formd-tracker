@@ -44,21 +44,27 @@
     "states": {
       "title": "Issuer state filter",
       "type": "array",
-      "description": "Two-letter issuer state codes, e.g. CA, NY, TX.",
+      "description": "Two-letter issuer state codes, e.g. CA, NY, TX. Non-US issuers match either the EDGAR code (e.g. A1) or the readable name shown in the output (e.g. BRITISH COLUMBIA, CANADA). Case-insensitive.",
       "editor": "stringList"
     },
     "minOfferingAmountUsd": {
       "title": "Minimum offering size (USD)",
       "type": "integer",
-      "description": "Skip filings with a smaller total offering amount. Filings without a numeric amount are skipped when this is set.",
-      "default": 0,
+      "description": "Skip filings with a smaller total offering amount, such as small employee option grants. Filings with an indefinite or missing amount are kept. Set to 0 to turn off.",
+      "default": 100000,
       "minimum": 0
+    },
+    "excludeRealEstate": {
+      "title": "Exclude real estate offerings",
+      "type": "boolean",
+      "description": "Property vehicles (commercial, residential, construction, REITs) file Form D too. Keep this on to focus on operating companies. Banking is not affected.",
+      "default": true
     },
     "includeRelatedPersons": {
       "title": "Include related persons (names and roles)",
       "type": "boolean",
-      "description": "Adds executive and director names as listed in the filing. These are personal data; use them in line with the laws that apply to you.",
-      "default": false
+      "description": "Adds executive, director and promoter names with their roles as listed in the filing. No addresses or phone numbers. These are personal data; use them in line with the laws that apply to you.",
+      "default": true
     }
   }
 }

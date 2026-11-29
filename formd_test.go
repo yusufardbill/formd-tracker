@@ -109,7 +109,56 @@ func TestParseFormD(t *testing.T) {
 	}
 }
 
-func TestParseFormD_PersonsOffByDefault(t *testing.T) {
+// sampleWith membuat varian sampleStartup dengan industri, jumlah offering, dan kode state lain.
+func sampleWith(industry, amount, state string) string {
+	s := strings.Replace(sampleStartup, "Other Technology", industry, 1)
+	s = strings.Replace(s, "<totalOfferingAmount>5,000,000</totalOfferingAmount>", "<totalOfferingAmount>"+amount+"</totalOfferingAmount>", 1)
+	return strings.Replace(s, "<stateOrCountry>CA</stateOrCountry>", "<stateOrCountry>"+state+"</stateOrCountry>", 1)
+}
+
+func TestNormalizeState(t *testing.T) {
+	cases := map[string]string{
+		"Z4":   "CANADA (Federal Level)",
+		"A1":   "BRITISH COLUMBIA, CANADA",
+		" y7 ": "GUERNSEY",
+		"X0":   "UNITED KINGDOM",
+		"CA":   "CA", // kode US dibiarkan
+		"GA":   "GA", // Georgia (US), bukan negara Georgia (2Q)
+		"PR":   "PR",
+		"QQ":   "QQ", // tak dikenal: pass-through
+		"":     "",
+	}
+	for in, want := range cases {
+		if got := normalizeState(in); got != want {
+			t.Errorf("normalizeState(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestParseFormD_NonUSState(t *testing.T) {
+	rec, err := parseFormD([]byte(sampleWith("Other Technology", "5000000", "Z4")), testFiling(), false, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != "CANADA (Federal Level)" || rec.stateCode != "Z4" {
+		t.Errorf("state = %q, code = %q", rec.State, rec.stateCode)
+	}
+}
+
+func TestIsRealEstate(t *testing.T) {
+	cases := map[string]bool{
+		"Commercial": true, "Construction": true, "REITS and Finance": true, "REITS & Finance": true,
+		"Residential": true, "Other Real Estate": true, " other real estate ": true,
+		"Commercial Banking": false, "Other Technology": false, "Pooled Investment Fund": false, "": false,
+	}
+	for in, want := range cases {
+		if got := isRealEstate(in); got != want {
+			t.Errorf("isRealEstate(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestParseFormD_PersonsOptional(t *testing.T) {
 	rec, err := parseFormD([]byte(sampleStartup), testFiling(), false, testNow)
 	if err != nil {
 		t.Fatal(err)

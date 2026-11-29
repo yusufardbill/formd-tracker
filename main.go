@@ -104,9 +104,10 @@ func run(ctx context.Context, d deps) error {
 	d.log.Printf("Memproses %s s/d %s, maks %d item", start.Format("2006-01-02"), end.Format("2006-01-02"), limit)
 
 	var (
-		pushed, attempted, failed int
-		buf                       []any
-		lastDone                  string
+		pushed, attempted, failed  int
+		skipped, skippedRealEstate int // tidak lolos filter input
+		buf                        []any
+		lastDone                   string
 	)
 	flush := func() error {
 		err := d.store.PushItems(ctx, buf)
@@ -165,6 +166,10 @@ days:
 
 			st.Seen[f.Accession] = dayStr
 			if !cfg.match(rec) {
+				skipped++
+				if cfg.ExcludeRealEstate && isRealEstate(rec.IndustryGroup) {
+					skippedRealEstate++
+				}
 				continue
 			}
 			buf = append(buf, rec)
@@ -196,7 +201,8 @@ days:
 		}
 	}
 
-	d.log.Printf("Selesai: %d item di-push, %d filing dicoba, %d gagal", pushed, attempted, failed)
+	d.log.Printf("Selesai: %d item di-push, %d filing dicoba, %d gagal, %d tidak lolos filter (%d di antaranya real estate)",
+		pushed, attempted, failed, skipped, skippedRealEstate)
 	d.store.LogCharges(ctx)
 	return nil
 }

@@ -16,8 +16,9 @@ type Input struct {
 	IncludeAmendments     bool     `json:"includeAmendments"`
 	IndustryGroups        []string `json:"industryGroups"`
 	States                []string `json:"states"`
-	MinOfferingAmountUsd  int64    `json:"minOfferingAmountUsd"`
-	IncludeRelatedPersons bool     `json:"includeRelatedPersons"`
+	MinOfferingAmountUsd  *int64   `json:"minOfferingAmountUsd"`
+	ExcludeRealEstate     *bool    `json:"excludeRealEstate"`
+	IncludeRelatedPersons *bool    `json:"includeRelatedPersons"`
 }
 
 // Config adalah Input yang sudah diberi default dan divalidasi.
@@ -30,12 +31,15 @@ type Config struct {
 	IndustryGroups        []string // lowercase
 	States                map[string]bool
 	MinOfferingAmountUsd  int64
+	ExcludeRealEstate     bool
 	IncludeRelatedPersons bool
 }
 
 const (
 	defaultMaxItems = 100
-	hardMaxItems    = 10000
+	// Offering di bawah ini biasanya bukan pendanaan startup (mis. grant opsi karyawan).
+	defaultMinOfferingUsd = 100000
+	hardMaxItems          = 10000
 )
 
 func parseConfig(raw []byte) (Config, error) {
@@ -50,9 +54,19 @@ func parseConfig(raw []byte) (Config, error) {
 		Incremental:           true,
 		ExcludeFunds:          true,
 		IncludeAmendments:     in.IncludeAmendments,
-		IncludeRelatedPersons: in.IncludeRelatedPersons,
-		MinOfferingAmountUsd:  in.MinOfferingAmountUsd,
+		ExcludeRealEstate:     true,
+		IncludeRelatedPersons: true,
+		MinOfferingAmountUsd:  defaultMinOfferingUsd,
 		MaxItems:              in.MaxItems,
+	}
+	if in.MinOfferingAmountUsd != nil {
+		cfg.MinOfferingAmountUsd = *in.MinOfferingAmountUsd
+	}
+	if in.ExcludeRealEstate != nil {
+		cfg.ExcludeRealEstate = *in.ExcludeRealEstate
+	}
+	if in.IncludeRelatedPersons != nil {
+		cfg.IncludeRelatedPersons = *in.IncludeRelatedPersons
 	}
 	if in.Incremental != nil {
 		cfg.Incremental = *in.Incremental
@@ -99,6 +113,9 @@ func (c Config) match(r *Record) bool {
 	if c.ExcludeFunds && r.IsPooledInvestmentFund {
 		return false
 	}
+	if c.ExcludeRealEstate && isRealEstate(r.IndustryGroup) {
+		return false
+	}
 	if len(c.IndustryGroups) > 0 {
 		g := strings.ToLower(r.IndustryGroup)
 		ok := false
@@ -112,13 +129,14 @@ func (c Config) match(r *Record) bool {
 			return false
 		}
 	}
-	if c.States != nil && !c.States[strings.ToUpper(r.State)] {
+	// Filter states dicocokkan ke kode mentah (mis. "CA", "A1") ATAU nama yang sudah
+	// dinormalisasi (mis. "BRITISH COLUMBIA, CANADA"), keduanya case-insensitive.
+	if c.States != nil && !c.States[strings.ToUpper(r.stateCode)] && !c.States[strings.ToUpper(r.State)] {
 		return false
 	}
-	if c.MinOfferingAmountUsd > 0 {
-		if r.TotalOfferingAmountUsd == nil || *r.TotalOfferingAmountUsd < c.MinOfferingAmountUsd {
-			return false
-		}
+	// Jumlah tak diketahui (nil, mis. "Indefinite") tidak dibuang: tidak diketahui bukan berarti kecil.
+	if c.MinOfferingAmountUsd > 0 && r.TotalOfferingAmountUsd != nil && *r.TotalOfferingAmountUsd < c.MinOfferingAmountUsd {
+		return false
 	}
 	return true
 }

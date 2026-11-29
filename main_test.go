@@ -118,8 +118,9 @@ func TestRun_FiltersAndState(t *testing.T) {
 	if rec.CompanyName != "Acme Robotics, Inc." || rec.AccessionNumber != "0001234567-26-000001" || rec.FormType != "D" {
 		t.Errorf("record salah: %+v", rec)
 	}
-	if len(rec.RelatedPersons) != 0 {
-		t.Error("nama orang tidak boleh ikut secara default")
+	if len(rec.RelatedPersons) != 1 || rec.RelatedPersons[0].Name != "Jane Doe" ||
+		strings.Join(rec.RelatedPersons[0].Relationships, ",") != "Executive Officer,Director" {
+		t.Errorf("nama dan peran harus ikut secara default: %+v", rec.RelatedPersons)
 	}
 	if ms.state == nil || ms.state.LastDate != "2026-11-27" {
 		t.Fatalf("state salah: %+v", ms.state)
@@ -339,8 +340,119 @@ func TestParseConfig(t *testing.T) {
 	if c, _ := parseConfig([]byte(`{"maxItems":999999}`)); c.MaxItems != hardMaxItems {
 		t.Errorf("maxItems harus dibatasi %d, dapat %d", hardMaxItems, c.MaxItems)
 	}
-	if c, _ := parseConfig([]byte(`{"incremental":false,"excludeFunds":false}`)); c.Incremental || c.ExcludeFunds {
-		t.Error("false eksplisit harus dihormati")
+	if c.MinOfferingAmountUsd != 100000 || !c.ExcludeRealEstate || !c.IncludeRelatedPersons {
+		t.Errorf("default baru salah: min=%d re=%v persons=%v", c.MinOfferingAmountUsd, c.ExcludeRealEstate, c.IncludeRelatedPersons)
+	}
+	c, _ = parseConfig([]byte(`{"incremental":false,"excludeFunds":false,"excludeRealEstate":false,"includeRelatedPersons":false,"minOfferingAmountUsd":0}`))
+	if c.Incremental || c.ExcludeFunds || c.ExcludeRealEstate || c.IncludeRelatedPersons || c.MinOfferingAmountUsd != 0 {
+		t.Errorf("false/0 eksplisit harus dihormati: %+v", c)
+	}
+	if _, err := parseConfig([]byte(`{"minOfferingAmountUsd":-1}`)); err == nil {
+		t.Error("minOfferingAmountUsd negatif harus error")
+	}
+}
+
+func mustRecord(t *testing.T, xml string) *Record {
+	t.Helper()
+	rec, err := parseFormD([]byte(xml), testFiling(), false, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+func TestMatch_RealEstate(t *testing.T) {
+	on, _ := parseConfig([]byte(`{}`))
+	off, _ := parseConfig([]byte(`{"excludeRealEstate":false}`))
+	cases := []struct {
+		industry string
+		keep     bool
+	}{
+		{"Commercial", false},
+		{"Other Real Estate", false},
+		{"Residential", false},
+		{"Commercial Banking", true},
+		{"Other Technology", true},
+	}
+	for _, c := range cases {
+		rec := mustRecord(t, sampleWith(c.industry, "5000000", "CA"))
+		if got := on.match(rec); got != c.keep {
+			t.Errorf("default, %q: match = %v, want %v", c.industry, got, c.keep)
+		}
+		if !off.match(rec) {
+			t.Errorf("excludeRealEstate=false, %q harus lolos", c.industry)
+		}
+	}
+}
+
+func TestMatch_MinOffering(t *testing.T) {
+	def, _ := parseConfig([]byte(`{}`))
+	zero, _ := parseConfig([]byte(`{"minOfferingAmountUsd":0}`))
+	small := mustRecord(t, sampleWith("Other Technology", "2630", "CA"))
+	indefinite := mustRecord(t, sampleWith("Other Technology", "Indefinite", "CA"))
+	big := mustRecord(t, sampleWith("Other Technology", "100000", "CA"))
+
+	if def.match(small) {
+		t.Error("offering $2.630 harus terbuang oleh default 100000")
+	}
+	if !def.match(big) {
+		t.Error("offering tepat 100000 harus lolos")
+	}
+	if !def.match(indefinite) {
+		t.Error("offering tidak diketahui (Indefinite) tidak boleh dibuang")
+	}
+	if !zero.match(small) {
+		t.Error("minOfferingAmountUsd 0 mematikan filter")
+	}
+}
+
+func TestMatch_StatesRawAndNormalized(t *testing.T) {
+	bc := mustRecord(t, sampleWith("Other Technology", "5000000", "A1"))
+	ca := mustRecord(t, sampleWith("Other Technology", "5000000", "CA"))
+	for in, want := range map[string]bool{
+		`["a1"]`: true, `["British Columbia, Canada"]`: true, `["CA"]`: false,
+	} {
+		c, _ := parseConfig([]byte(`{"states":` + in + `}`))
+		if got := c.match(bc); got != want {
+			t.Errorf("states %s vs A1: %v, want %v", in, got, want)
+		}
+	}
+	c, _ := parseConfig([]byte(`{"states":["ca"]}`))
+	if !c.match(ca) {
+		t.Error("states [ca] harus cocok dengan CA")
+	}
+}
+
+func TestRun_NoiseFiltersAndSummary(t *testing.T) {
+	idx := sampleIndexHeader() +
+		idxLine("D", "Acme Robotics, Inc.", "1234567", "0001234567-26-000001") +
+		idxLine("D", "Main St Holdings LLC", "111", "0000000111-26-000001") +
+		idxLine("D", "Tiny Options Co", "333", "0000000333-26-000001") +
+		idxLine("D", "Mystery Bank", "444", "0000000444-26-000001")
+	fx := &secFixture{
+		indexes: map[string]string{"20261127": idx},
+		bodies: map[string]string{
+			"/Archives/edgar/data/1234567/0001234567-26-000001.txt": sampleStartup,
+			"/Archives/edgar/data/111/0000000111-26-000001.txt":     sampleWith("Commercial", "3000000", "TX"),
+			"/Archives/edgar/data/333/0000000333-26-000001.txt":     sampleWith("Other Technology", "2630", "CA"),
+			"/Archives/edgar/data/444/0000000444-26-000001.txt":     sampleWith("Commercial Banking", "Indefinite", "AR"),
+		},
+	}
+	srv := fx.server()
+	defer srv.Close()
+	ms := &memStore{input: `{}`}
+	var logs strings.Builder
+	d := testDeps(ms, srv.URL, satNow)
+	d.log = log.New(&logs, "", 0)
+	if err := run(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	// Acme lolos, bank (jumlah tak diketahui) lolos; real estate dan offering kecil terbuang.
+	if len(ms.items) != 2 {
+		t.Fatalf("mau 2 item, dapat %d", len(ms.items))
+	}
+	if !strings.Contains(logs.String(), "2 tidak lolos filter (1 di antaranya real estate)") {
+		t.Errorf("ringkasan log salah:\n%s", logs.String())
 	}
 }
 

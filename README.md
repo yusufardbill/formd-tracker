@@ -9,14 +9,14 @@ No API key, no login, no proxy needed.
 For each filing:
 
 - Company name, CIK, entity type, state/country of incorporation, incorporation year
-- City and state of the issuer
+- City and state of the issuer (non-US locations are shown as readable names, e.g. `BRITISH COLUMBIA, CANADA`, using the official EDGAR code list)
 - Industry group (and a flag for pooled investment funds)
 - Total offering amount, amount sold so far, amount remaining (USD)
 - Date of first sale, number of investors already invested
 - Security types (equity, debt, options, ...)
 - Link to the filing on sec.gov
 
-Optional: executive and director names with their roles (off by default, because names are personal data).
+Executive, director and promoter names with their roles (on by default, can be turned off). Only names and roles are collected, no addresses or phone numbers.
 
 ## Who it is for
 
@@ -29,6 +29,8 @@ Optional: executive and director names with their roles (off by default, because
 1. Reads the SEC daily index for each US business day in the window.
 2. Fetches each Form D filing and extracts the structured data.
 3. Applies your filters and writes the results to the dataset.
+
+**Noise filters are on by default.** Many Form D filings are not startup fundraises: real estate vehicles and tiny offerings such as employee option grants. By default the Actor skips real estate offerings and offerings below $100,000. Turn `excludeRealEstate` off or set `minOfferingAmountUsd` to 0 to get every filing.
 
 **Incremental mode** (on by default) remembers the last processed day in your Apify account, so a daily schedule only returns new filings and never duplicates.
 
@@ -44,9 +46,10 @@ Data covers the previous US business day (New York time), because the SEC publis
 | `excludeFunds` | Skip pooled investment funds (default: on) |
 | `includeAmendments` | Include Form D/A amendments (default: off) |
 | `industryGroups` | Keep industries containing any of these words |
-| `states` | Keep issuers in these US state codes |
-| `minOfferingAmountUsd` | Minimum total offering size |
-| `includeRelatedPersons` | Add names and roles of listed persons (default: off) |
+| `states` | Keep issuers in these state codes, e.g. `CA`. Non-US issuers match the EDGAR code (`A1`) or the readable name (`BRITISH COLUMBIA, CANADA`). Case-insensitive |
+| `minOfferingAmountUsd` | Minimum total offering size in USD (default 100000). Filings with an indefinite amount are kept. 0 turns it off |
+| `excludeRealEstate` | Skip real estate offerings: commercial, construction, REITs and finance, residential, other real estate (default: on). Banking is not affected |
+| `includeRelatedPersons` | Add names and roles of listed persons (default: on) |
 
 ## Example output
 
@@ -70,9 +73,14 @@ Data covers the previous US business day (New York time), because the SEC publis
   "totalRemainingUsd": 3000000,
   "investorsCount": 7,
   "securityTypes": ["equity"],
-  "filingUrl": "https://www.sec.gov/Archives/edgar/data/1234567/0001234567-26-000001-index.html"
+  "filingUrl": "https://www.sec.gov/Archives/edgar/data/1234567/0001234567-26-000001-index.html",
+  "relatedPersons": [
+    { "name": "Jane Doe", "relationships": ["Executive Officer", "Director"] }
+  ]
 }
 ```
+
+For an issuer outside the US, `state` holds the readable name, for example `"state": "CANADA (Federal Level)"` or `"state": "BRITISH COLUMBIA, CANADA"`.
 
 ## Pricing
 
