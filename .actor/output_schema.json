@@ -1,0 +1,13 @@
+{
+  "actorOutputSchemaVersion": 1,
+  "title": "SEC Form D Funding Signals output",
+  "description": "One row per Form D filing that passed the input filters.",
+  "properties": {
+    "results": {
+      "type": "string",
+      "title": "Results",
+      "description": "Form D filings with company, location, industry, offering amounts, related persons and a link to the filing on sec.gov.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items"
+    }
+  }
+}

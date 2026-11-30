@@ -1,0 +1,74 @@
+{
+  "actorSpecification": 1,
+  "title": "SEC Form D filings",
+  "fields": {
+    "type": "object",
+    "properties": {
+      "accessionNumber": { "type": "string", "title": "Accession number", "description": "SEC accession number that uniquely identifies the filing.", "example": "0001234567-26-000001" },
+      "formType": { "type": "string", "title": "Form type", "description": "D for a new notice, D/A for an amendment.", "example": "D" },
+      "filedDate": { "type": "string", "title": "Filed date", "description": "Date the filing was accepted by the SEC (YYYY-MM-DD).", "example": "2026-11-27" },
+      "cik": { "type": "string", "title": "CIK", "description": "SEC Central Index Key of the issuer.", "example": "0001234567" },
+      "companyName": { "type": "string", "title": "Company", "description": "Issuer name as filed.", "example": "Acme Robotics, Inc." },
+      "entityType": { "type": "string", "title": "Entity type", "description": "Legal form of the issuer, e.g. Corporation or Limited Liability Company.", "example": "Corporation" },
+      "jurisdictionOfIncorporation": { "type": "string", "title": "Jurisdiction of incorporation", "description": "State or country where the issuer is incorporated.", "example": "DELAWARE" },
+      "yearOfIncorporation": { "type": ["integer", "null"], "title": "Year of incorporation", "description": "Null when the filing gives no exact year.", "example": 2024 },
+      "city": { "type": "string", "title": "City", "description": "City of the issuer's principal place of business.", "example": "San Francisco" },
+      "state": { "type": "string", "title": "State / country", "description": "Two-letter US state code, or the readable EDGAR name for locations outside the US.", "example": "CA" },
+      "industryGroup": { "type": "string", "title": "Industry", "description": "Industry group as selected in the filing.", "example": "Other Technology" },
+      "isPooledInvestmentFund": { "type": "boolean", "title": "Pooled investment fund", "description": "True for hedge, private equity, venture capital and other pooled funds.", "example": false },
+      "dateOfFirstSale": { "type": ["string", "null"], "title": "Date of first sale", "description": "YYYY-MM-DD, or null when the first sale has not happened yet.", "example": "2026-11-20" },
+      "totalOfferingAmountUsd": { "type": ["integer", "null"], "title": "Offering (USD)", "description": "Total offering amount in USD. Null when the filing says Indefinite.", "example": 5000000 },
+      "totalAmountSoldUsd": { "type": ["integer", "null"], "title": "Sold (USD)", "description": "Amount sold so far in USD.", "example": 2000000 },
+      "totalRemainingUsd": { "type": ["integer", "null"], "title": "Remaining (USD)", "description": "Amount remaining to be sold in USD. Null when indefinite.", "example": 3000000 },
+      "investorsCount": { "type": ["integer", "null"], "title": "Investors", "description": "Number of investors who have already invested.", "example": 7 },
+      "securityTypes": { "type": "array", "items": { "type": "string" }, "title": "Security types", "description": "Types of securities offered, e.g. equity, debt, option.", "example": ["equity"] },
+      "filingUrl": { "type": "string", "title": "Filing URL", "description": "Link to the filing index page on sec.gov.", "example": "https://www.sec.gov/Archives/edgar/data/1234567/0001234567-26-000001-index.html" },
+      "relatedPersons": {
+        "type": "array",
+        "title": "Related persons",
+        "description": "Executives, directors and promoters listed in the filing, with their roles. Absent when turned off in the input.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "relationships": { "type": ["array", "null"], "items": { "type": "string" } }
+          }
+        },
+        "example": [{ "name": "Jane Doe", "relationships": ["Executive Officer", "Director"] }]
+      },
+      "scrapedAt": { "type": "string", "title": "Scraped at", "description": "UTC time the filing was processed (RFC 3339).", "example": "2026-11-28T12:00:00Z" }
+    }
+  },
+  "views": {
+    "overview": {
+      "title": "Overview",
+      "transformation": {
+        "fields": [
+          "companyName",
+          "filedDate",
+          "industryGroup",
+          "city",
+          "state",
+          "totalOfferingAmountUsd",
+          "totalAmountSoldUsd",
+          "investorsCount",
+          "filingUrl"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "companyName": { "label": "Company", "format": "text" },
+          "filedDate": { "label": "Filed", "format": "text" },
+          "industryGroup": { "label": "Industry", "format": "text" },
+          "city": { "label": "City", "format": "text" },
+          "state": { "label": "State / country", "format": "text" },
+          "totalOfferingAmountUsd": { "label": "Offering (USD)", "format": "number" },
+          "totalAmountSoldUsd": { "label": "Sold (USD)", "format": "number" },
+          "investorsCount": { "label": "Investors", "format": "number" },
+          "filingUrl": { "label": "Filing", "format": "link" }
+        }
+      }
+    }
+  }
+}
