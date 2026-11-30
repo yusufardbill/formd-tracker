@@ -88,7 +88,6 @@ func run(ctx context.Context, d deps) error {
 	start, end, ok := computeWindow(cfg, st, d.now())
 	if !ok {
 		d.log.Println("Tidak ada hari baru untuk diproses. Selesai.")
-		d.store.LogCharges(ctx)
 		return nil
 	}
 
@@ -203,7 +202,7 @@ days:
 
 	d.log.Printf("Selesai: %d item di-push, %d filing dicoba, %d gagal, %d tidak lolos filter (%d di antaranya real estate)",
 		pushed, attempted, failed, skipped, skippedRealEstate)
-	d.store.LogCharges(ctx)
+	d.log.Printf("%d item di-push. Penagihan dilakukan otomatis oleh platform; angka final ada di detail run di Console (bisa telat beberapa detik).", pushed)
 	return nil
 }
 

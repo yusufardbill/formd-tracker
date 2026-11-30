@@ -200,3 +200,31 @@ func TestLocalStore(t *testing.T) {
 		t.Errorf("state lokal: %+v %v", st2, err)
 	}
 }
+
+// Event synthetic ditagih platform sendiri; Actor tidak boleh memanggil endpoint charge.
+func TestRemoteStore_NeverCallsChargeEndpoint(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		w.Write([]byte(`{"data":{}}`))
+	}))
+	defer srv.Close()
+	rs := &remoteStore{base: srv.URL, token: "t", runID: "RUN", datasetID: "DS", hc: srv.Client(),
+		backoff: time.Millisecond, log: log.New(io.Discard, "", 0)}
+	if err := rs.PushItems(context.Background(), []any{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+	rs.Budget(context.Background())
+	if len(paths) == 0 {
+		t.Fatal("server palsu tidak menerima request")
+	}
+	for _, p := range paths {
+		if strings.Contains(p, "/charge") {
+			t.Errorf("tidak boleh ada request charge: %v", paths)
+		}
+	}
+}

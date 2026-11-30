@@ -30,7 +30,7 @@ Executive, director and promoter names with their roles (on by default, can be t
 2. Fetches each Form D filing and extracts the structured data.
 3. Applies your filters and writes the results to the dataset.
 
-**Noise filters are on by default.** Many Form D filings are not startup fundraises: real estate vehicles and tiny offerings such as employee option grants. By default the Actor skips real estate offerings and offerings below $100,000. Turn `excludeRealEstate` off or set `minOfferingAmountUsd` to 0 to get every filing.
+**Noise filters are on by default.** Many Form D filings are not startup fundraises: real estate vehicles and tiny offerings such as employee option grants. By default the Actor skips pooled investment funds, real estate offerings, offerings below $100,000, and offerings that report $0 sold so far. Turn `excludeFunds`, `excludeRealEstate` and `requireAmountSold` off and set `minOfferingAmountUsd` to 0 to get every filing.
 
 **Incremental mode** (on by default) remembers the last processed day in your Apify account, so a daily schedule only returns new filings and never duplicates.
 
@@ -43,7 +43,8 @@ Data covers the previous US business day (New York time), because the SEC publis
 | `incremental` | Continue from the last processed day (default: on) |
 | `sinceDate` | Start date, `YYYY-MM-DD`. Windows are capped at 14 days per run |
 | `maxItems` | Maximum results per run (default 100). Also works as a cost cap |
-| `excludeFunds` | Skip pooled investment funds (default: on) |
+| `excludeFunds` | Skip pooled investment funds: industry "Pooled Investment Fund" or a security type of `pooled-investment-fund` (default: on) |
+| `requireAmountSold` | Skip filings that report $0 sold so far. Unknown amounts are kept (default: on) |
 | `includeAmendments` | Include Form D/A amendments (default: off) |
 | `industryGroups` | Keep industries containing any of these words |
 | `states` | Keep issuers in these state codes, e.g. `CA`. Non-US issuers match the EDGAR code (`A1`) or the readable name (`BRITISH COLUMBIA, CANADA`). Case-insensitive |
@@ -84,7 +85,7 @@ For an issuer outside the US, `state` holds the readable name, for example `"sta
 
 ## Pricing
 
-Pay per result. You are only charged for rows written to the dataset. Set a maximum cost per run in the run options, and the Actor stops at that limit.
+Pay per result: each row written to the dataset is one charged event (`apify-default-dataset-item`), so 25 results cost 25 events. Filings skipped by your filters are not charged. Set a maximum cost per run in the run options, and the Actor stops at that limit.
 
 ## Good to know
 

@@ -38,7 +38,6 @@ type Store interface {
 	// Budget: sisa jumlah item yang masih boleh di-push sebelum menembus batas biaya user.
 	// ok=false berarti tidak ada batas yang bisa dihitung.
 	Budget(ctx context.Context) (remaining int, ok bool)
-	LogCharges(ctx context.Context)
 }
 
 func newStoreFromEnv(l *log.Logger) Store {
@@ -144,8 +143,9 @@ func (r *remoteStore) GetInput(ctx context.Context) ([]byte, error) {
 	return nil, fmt.Errorf("baca input: HTTP %d: %s", code, snippet(b))
 }
 
-// PushItems menulis ke default dataset. Setiap item otomatis ditagih lewat event
-// "apify-default-dataset-item" (diatur di Console), tanpa kode charge manual.
+// PushItems menulis ke default dataset. Setiap item otomatis ditagih platform lewat event
+// synthetic "apify-default-dataset-item" (terverifikasi: 5 item -> 5 event di nilai akhir run).
+// Jangan charge manual event ini atau apify-actor-start: platform yang menagih.
 func (r *remoteStore) PushItems(ctx context.Context, items []any) error {
 	if len(items) == 0 {
 		return nil
@@ -316,17 +316,6 @@ func (r *remoteStore) Budget(ctx context.Context) (int, bool) {
 	return budgetFromRun(run, os.Getenv("ACTOR_MAX_TOTAL_CHARGE_USD"))
 }
 
-// LogCharges mencatat jumlah event yang ditagih. Berguna untuk memverifikasi bahwa
-// "apify-default-dataset-item" benar-benar tertagih di run pertama.
-func (r *remoteStore) LogCharges(ctx context.Context) {
-	run, err := r.getRun(ctx)
-	if err != nil {
-		r.log.Printf("WARN tidak bisa baca chargedEventCounts: %v", err)
-		return
-	}
-	r.log.Printf("chargedEventCounts: %v", run.Data.ChargedEventCounts)
-}
-
 // ---------- Lokal (untuk development tanpa platform) ----------
 
 type localStore struct {
@@ -395,7 +384,6 @@ func (l *localStore) SaveState(ctx context.Context, st *State) error {
 }
 
 func (l *localStore) Budget(ctx context.Context) (int, bool) { return 0, false }
-func (l *localStore) LogCharges(ctx context.Context)         {}
 
 func newState() *State { return &State{Seen: map[string]string{}} }
 

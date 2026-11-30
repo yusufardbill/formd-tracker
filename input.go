@@ -18,6 +18,7 @@ type Input struct {
 	States                []string `json:"states"`
 	MinOfferingAmountUsd  *int64   `json:"minOfferingAmountUsd"`
 	ExcludeRealEstate     *bool    `json:"excludeRealEstate"`
+	RequireAmountSold     *bool    `json:"requireAmountSold"`
 	IncludeRelatedPersons *bool    `json:"includeRelatedPersons"`
 }
 
@@ -32,6 +33,7 @@ type Config struct {
 	States                map[string]bool
 	MinOfferingAmountUsd  int64
 	ExcludeRealEstate     bool
+	RequireAmountSold     bool
 	IncludeRelatedPersons bool
 }
 
@@ -55,6 +57,7 @@ func parseConfig(raw []byte) (Config, error) {
 		ExcludeFunds:          true,
 		IncludeAmendments:     in.IncludeAmendments,
 		ExcludeRealEstate:     true,
+		RequireAmountSold:     true,
 		IncludeRelatedPersons: true,
 		MinOfferingAmountUsd:  defaultMinOfferingUsd,
 		MaxItems:              in.MaxItems,
@@ -64,6 +67,9 @@ func parseConfig(raw []byte) (Config, error) {
 	}
 	if in.ExcludeRealEstate != nil {
 		cfg.ExcludeRealEstate = *in.ExcludeRealEstate
+	}
+	if in.RequireAmountSold != nil {
+		cfg.RequireAmountSold = *in.RequireAmountSold
 	}
 	if in.IncludeRelatedPersons != nil {
 		cfg.IncludeRelatedPersons = *in.IncludeRelatedPersons
@@ -108,9 +114,23 @@ func parseConfig(raw []byte) (Config, error) {
 	return cfg, nil
 }
 
+// isFund: dana pooled menurut industri ATAU menurut jenis sekuritas yang ditawarkan.
+// Sebagian dana memilih industri lain (mis. "Other") tapi tetap mencentang pooled investment fund.
+func isFund(r *Record) bool {
+	if r.IsPooledInvestmentFund {
+		return true
+	}
+	for _, s := range r.SecurityTypes {
+		if s == "pooled-investment-fund" {
+			return true
+		}
+	}
+	return false
+}
+
 // match menerapkan filter input ke satu record.
 func (c Config) match(r *Record) bool {
-	if c.ExcludeFunds && r.IsPooledInvestmentFund {
+	if c.ExcludeFunds && isFund(r) {
 		return false
 	}
 	if c.ExcludeRealEstate && isRealEstate(r.IndustryGroup) {
@@ -132,6 +152,10 @@ func (c Config) match(r *Record) bool {
 	// Filter states dicocokkan ke kode mentah (mis. "CA", "A1") ATAU nama yang sudah
 	// dinormalisasi (mis. "BRITISH COLUMBIA, CANADA"), keduanya case-insensitive.
 	if c.States != nil && !c.States[strings.ToUpper(r.stateCode)] && !c.States[strings.ToUpper(r.State)] {
+		return false
+	}
+	// Belum ada dana yang terjual sama sekali. nil (tidak diketahui) tidak dibuang.
+	if c.RequireAmountSold && r.TotalAmountSoldUsd != nil && *r.TotalAmountSoldUsd == 0 {
 		return false
 	}
 	// Jumlah tak diketahui (nil, mis. "Indefinite") tidak dibuang: tidak diketahui bukan berarti kecil.

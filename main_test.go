@@ -40,7 +40,6 @@ func (m *memStore) SaveState(ctx context.Context, st *State) error {
 	return nil
 }
 func (m *memStore) Budget(ctx context.Context) (int, bool) { return m.budget, m.hasBudget }
-func (m *memStore) LogCharges(ctx context.Context)         {}
 
 // secFixture meniru SEC: index per tanggal dan isi filing per path.
 type secFixture struct {
@@ -406,6 +405,51 @@ func TestMatch_MinOffering(t *testing.T) {
 	}
 }
 
+func TestMatch_FundBySecurityType(t *testing.T) {
+	xml := strings.Replace(sampleStartup, "<isDebtType>false</isDebtType>",
+		"<isDebtType>false</isDebtType><isPooledInvestmentFundType>true</isPooledInvestmentFundType>", 1)
+	rec := mustRecord(t, xml)
+	if rec.IsPooledInvestmentFund {
+		t.Fatal("sampel harus punya industri non-fund (flag false)")
+	}
+	on, _ := parseConfig([]byte(`{}`))
+	off, _ := parseConfig([]byte(`{"excludeFunds":false}`))
+	if on.match(rec) {
+		t.Error("securityTypes pooled-investment-fund harus dibuang saat excludeFunds true")
+	}
+	if !off.match(rec) {
+		t.Error("harus lolos saat excludeFunds false")
+	}
+	if !on.match(mustRecord(t, sampleStartup)) {
+		t.Error("startup biasa tidak boleh dianggap fund")
+	}
+}
+
+func TestMatch_RequireAmountSold(t *testing.T) {
+	withSold := func(v string) *Record {
+		return mustRecord(t, strings.Replace(sampleStartup, "<totalAmountSold>2000000</totalAmountSold>",
+			"<totalAmountSold>"+v+"</totalAmountSold>", 1))
+	}
+	on, _ := parseConfig([]byte(`{}`))
+	off, _ := parseConfig([]byte(`{"requireAmountSold":false}`))
+	if !on.RequireAmountSold {
+		t.Fatal("default requireAmountSold harus true")
+	}
+	cases := []struct {
+		sold string
+		keep bool
+	}{{"0", false}, {"", true}, {"Indefinite", true}, {"1", true}, {"2000000", true}}
+	for _, c := range cases {
+		rec := withSold(c.sold)
+		if got := on.match(rec); got != c.keep {
+			t.Errorf("sold %q: match = %v, want %v", c.sold, got, c.keep)
+		}
+		if !off.match(rec) {
+			t.Errorf("requireAmountSold=false, sold %q harus lolos", c.sold)
+		}
+	}
+}
+
 func TestMatch_StatesRawAndNormalized(t *testing.T) {
 	bc := mustRecord(t, sampleWith("Other Technology", "5000000", "A1"))
 	ca := mustRecord(t, sampleWith("Other Technology", "5000000", "CA"))
@@ -428,7 +472,8 @@ func TestRun_NoiseFiltersAndSummary(t *testing.T) {
 		idxLine("D", "Acme Robotics, Inc.", "1234567", "0001234567-26-000001") +
 		idxLine("D", "Main St Holdings LLC", "111", "0000000111-26-000001") +
 		idxLine("D", "Tiny Options Co", "333", "0000000333-26-000001") +
-		idxLine("D", "Mystery Bank", "444", "0000000444-26-000001")
+		idxLine("D", "Mystery Bank", "444", "0000000444-26-000001") +
+		idxLine("D", "Nothing Sold Inc", "555", "0000000555-26-000001")
 	fx := &secFixture{
 		indexes: map[string]string{"20261127": idx},
 		bodies: map[string]string{
@@ -436,6 +481,7 @@ func TestRun_NoiseFiltersAndSummary(t *testing.T) {
 			"/Archives/edgar/data/111/0000000111-26-000001.txt":     sampleWith("Commercial", "3000000", "TX"),
 			"/Archives/edgar/data/333/0000000333-26-000001.txt":     sampleWith("Other Technology", "2630", "CA"),
 			"/Archives/edgar/data/444/0000000444-26-000001.txt":     sampleWith("Commercial Banking", "Indefinite", "AR"),
+			"/Archives/edgar/data/555/0000000555-26-000001.txt":     strings.Replace(sampleStartup, "<totalAmountSold>2000000</totalAmountSold>", "<totalAmountSold>0</totalAmountSold>", 1),
 		},
 	}
 	srv := fx.server()
@@ -447,11 +493,11 @@ func TestRun_NoiseFiltersAndSummary(t *testing.T) {
 	if err := run(context.Background(), d); err != nil {
 		t.Fatal(err)
 	}
-	// Acme lolos, bank (jumlah tak diketahui) lolos; real estate dan offering kecil terbuang.
+	// Acme lolos, bank (jumlah tak diketahui) lolos; real estate, offering kecil, dan sold 0 terbuang.
 	if len(ms.items) != 2 {
 		t.Fatalf("mau 2 item, dapat %d", len(ms.items))
 	}
-	if !strings.Contains(logs.String(), "2 tidak lolos filter (1 di antaranya real estate)") {
+	if !strings.Contains(logs.String(), "3 tidak lolos filter (1 di antaranya real estate)") {
 		t.Errorf("ringkasan log salah:\n%s", logs.String())
 	}
 }

@@ -56,10 +56,16 @@ Tanpa itu Actor sengaja berhenti dengan pesan error yang jelas.
   otomatis ditagih, jadi kode tidak perlu memanggil charge manual.
 - Harga awal saran gw: sekitar $0.005 sampai $0.01 per record. Kompetitor di niche ini dari $0.004
   (leads sederhana) sampai $0.08 (funding tracker dengan pengayaan). Mulai rendah, naikkan setelah ada user.
-- **Verifikasi tagihan di run pertama**: jalankan dengan `maxItems: 5` dan lihat baris log
-  `chargedEventCounts:` di akhir. Harus ada `apify-default-dataset-item: 5`. Kalau kosong, asumsi nomor 3
-  di atas salah dan kita pindah ke charge manual lewat `POST /v2/actor-runs/:runId/charge`
-  (wajib header `idempotency-key`, dan platform tidak mengecek batas biaya user untuk endpoint itu).
+- **Penagihan sudah terverifikasi benar**: nilai akhir run di Apify (`GET /v2/actor-runs/{id}`) menunjukkan
+  `apify-default-dataset-item: 5` untuk 5 item yang di-push lewat REST, dan `apify-actor-start: 1`.
+  Angka yang dibaca **di dalam run** (sesaat setelah push) bisa lebih kecil karena platform mencatatnya dengan
+  sedikit telat. Jadi selalu cek angka final di detail run di Console, bukan dari log. Log akhir run sekarang
+  hanya mencatat jumlah item yang di-push.
+- **JANGAN charge manual `apify-default-dataset-item` atau `apify-actor-start`.** Keduanya event synthetic yang
+  ditagih platform sendiri. Docs pay-per-event: "you don't need to add extra charging code", dan untuk start event
+  "Don't manually charge the event in your Actor code, as it will fail". `ChargingManager` di apify-sdk-js juga
+  sengaja tidak memanggil `POST /v2/actor-runs/:runId/charge` untuk event berawalan `apify-`. Charge manual
+  berisiko ditolak, atau user tertagih dua kali per item.
 - Actor sudah menjaga batas biaya user: sisa budget dihitung dari `options.maxTotalChargeUsd` dan
   harga event, lalu jumlah item dipotong. Untuk harga bertingkat dipakai tier tertinggi (konservatif).
 
@@ -84,6 +90,13 @@ dan user lama yang tidak mengisi field ini akan melihat perbedaan tanpa mengubah
 - `state`: kode non-US EDGAR (mis. `Z4`, `A1`) sekarang ditulis sebagai nama dari daftar resmi SEC
   (`statecodes.go`). Filter `states` cocok ke kode mentah maupun nama itu.
 - Log akhir run sekarang menyebut jumlah filing yang tidak lolos filter, dan berapa di antaranya real estate.
+
+Perubahan berikutnya juga **mengubah hasil dibanding versi sebelumnya** (jumlah item turun lagi):
+
+- `requireAmountSold` (baru): default **true**. Filing dengan `totalAmountSoldUsd` = 0 dibuang; nilai kosong/tidak
+  diketahui tetap lolos.
+- `excludeFunds` sekarang juga membuang filing yang `securityTypes`-nya memuat `pooled-investment-fund`, walaupun
+  industrinya bukan "Pooled Investment Fund" (sebelumnya lolos).
 
 ## Struktur kode
 

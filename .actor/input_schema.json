@@ -26,7 +26,7 @@
     "excludeFunds": {
       "title": "Exclude pooled investment funds",
       "type": "boolean",
-      "description": "Hedge funds, PE and VC funds file Form D too. Keep this on to focus on operating companies.",
+      "description": "Hedge funds, PE and VC funds file Form D too. Keep this on to focus on operating companies. A filing counts as a fund if its industry is Pooled Investment Fund or it offers pooled investment fund interests.",
       "default": true
     },
     "includeAmendments": {
@@ -53,6 +53,13 @@
       "description": "Skip filings with a smaller total offering amount, such as small employee option grants. Filings with an indefinite or missing amount are kept. Set to 0 to turn off.",
       "default": 100000,
       "minimum": 0
+    },
+    "requireAmountSold": {
+      "title": "Require money already raised",
+      "type": "boolean",
+      "description": "Skip filings that report $0 sold so far. Filings with an unknown sold amount are kept.",
+      "default": true,
+      "prefill": true
     },
     "excludeRealEstate": {
       "title": "Exclude real estate offerings",
