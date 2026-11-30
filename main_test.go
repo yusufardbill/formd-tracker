@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -41,15 +42,26 @@ func (m *memStore) SaveState(ctx context.Context, st *State) error {
 }
 func (m *memStore) Budget(ctx context.Context) (int, bool) { return m.budget, m.hasBudget }
 
+// s3NotFound meniru jawaban SEC asli untuk file yang tidak ada: 403 + XML gaya S3.
+const s3NotFound = `<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>X</RequestId><HostId>Y</HostId></Error>`
+
 // secFixture meniru SEC: index per tanggal dan isi filing per path.
+// File yang tidak ada dijawab 403 + body S3 AccessDenied, seperti sec.gov.
 type secFixture struct {
 	indexes map[string]string // "20261127" -> isi index
 	bodies  map[string]string // path -> isi filing
+
+	mu       sync.Mutex
+	requests []string
 }
 
 func (f *secFixture) server() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
+		f.mu.Lock()
+		f.requests = append(f.requests, p)
+		f.mu.Unlock()
 		if strings.Contains(p, "daily-index") {
 			for date, idx := range f.indexes {
 				if strings.HasSuffix(p, "form."+date+".idx") {
@@ -57,15 +69,27 @@ func (f *secFixture) server() *httptest.Server {
 					return
 				}
 			}
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if b, ok := f.bodies[p]; ok {
+		} else if b, ok := f.bodies[p]; ok {
 			w.Write([]byte(b))
 			return
 		}
-		w.WriteHeader(http.StatusNotFound)
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(s3NotFound))
 	}))
+}
+
+// requestedIndexDates mengembalikan tanggal (YYYYMMDD) daily index yang diminta.
+func (f *secFixture) requestedIndexDates() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, p := range f.requests {
+		if i := strings.Index(p, "form."); i >= 0 && strings.Contains(p, "daily-index") {
+			out = append(out, strings.TrimSuffix(p[i+len("form."):], ".idx"))
+		}
+	}
+	return out
 }
 
 func idxLine(form, company, cik, acc string) string {
@@ -273,26 +297,150 @@ func TestRun_SchemaDriftFailsAndKeepsState(t *testing.T) {
 	}
 }
 
-func TestRun_IndexNotYetPublishedOnWeekday(t *testing.T) {
-	srv := (&secFixture{}).server() // semua 404
+// runWith menjalankan run dengan log ditangkap.
+func runWith(t *testing.T, ms *memStore, url string, now time.Time) string {
+	t.Helper()
+	var logs strings.Builder
+	d := testDeps(ms, url, now)
+	d.log = log.New(&logs, "", 0)
+	if err := run(context.Background(), d); err != nil {
+		t.Fatalf("run error: %v\n%s", err, logs.String())
+	}
+	return logs.String()
+}
+
+// (a) 403 + S3 AccessDenied pada hari kerja lama = hari libur: dilewati, run lanjut.
+func TestRun_HolidayS3403Skipped(t *testing.T) {
+	fx := basicFixture() // 26 Nov (Thanksgiving) tidak ada index
+	srv := fx.server()
 	defer srv.Close()
 	ms := &memStore{input: `{}`}
-	// Selasa 1 Des 2026 -> end = Senin 30 Nov (hari kerja, 404 = belum terbit)
-	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	if err := run(context.Background(), testDeps(ms, srv.URL, now)); err != nil {
-		t.Fatal(err)
+	logs := runWith(t, ms, srv.URL, satNow)
+	if !strings.Contains(logs, "2026-11-26: index tidak ada (hari libur?), dilewati") {
+		t.Errorf("log hari libur tidak ada:\n%s", logs)
 	}
-	if ms.state.LastDate != "2026-11-29" {
-		t.Errorf("LastDate harus berhenti di Minggu 11-29 (30 Nov belum terbit), dapat %q", ms.state.LastDate)
+	if len(ms.items) != 1 || ms.state.LastDate != "2026-11-27" {
+		t.Errorf("items=%d lastDate=%q", len(ms.items), ms.state.LastDate)
 	}
 }
 
+// (b) 403 + S3 AccessDenied pada hari kerja terakhir = belum terbit: lastDate tidak maju.
+func TestRun_IndexNotYetPublishedOnWeekday(t *testing.T) {
+	fx := &secFixture{} // semua index: 403 S3
+	srv := fx.server()
+	defer srv.Close()
+	ms := &memStore{input: `{}`}
+	// Selasa 1 Des 2026 -> window Minggu 29 s/d Senin 30 (hari kerja terakhir, belum terbit)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	logs := runWith(t, ms, srv.URL, now)
+	if ms.state.LastDate != "2026-11-29" {
+		t.Errorf("LastDate harus berhenti di Minggu 11-29 (30 Nov belum terbit), dapat %q", ms.state.LastDate)
+	}
+	if !strings.Contains(logs, "Index 2026-11-30 belum terbit") {
+		t.Errorf("log belum terbit tidak ada:\n%s", logs)
+	}
+	if got := fx.requestedIndexDates(); strings.Join(got, ",") != "20261130" {
+		t.Errorf("hanya index Senin yang boleh diminta, dapat %v", got)
+	}
+}
+
+// (c) 403 selain S3 AccessDenied (mis. halaman HTML rate limit) = errBlocked.
 func TestRun_BlockedBySEC(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(403) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(403)
+		w.Write([]byte("<html><body><h1>Your Request Originates from an Undeclared Automated Tool</h1></body></html>"))
+	}))
 	defer srv.Close()
 	err := run(context.Background(), testDeps(&memStore{input: `{}`}, srv.URL, satNow))
 	if !errors.Is(err, errBlocked) {
 		t.Errorf("harus errBlocked, dapat %v", err)
+	}
+}
+
+// (d) Sabtu dan Minggu di tengah window tidak di-request sama sekali.
+func TestRun_WeekendNotRequested(t *testing.T) {
+	fx := &secFixture{indexes: map[string]string{
+		"20261127": sampleIndexHeader() + idxLine("D", "Acme Robotics, Inc.", "1234567", "0001234567-26-000001"),
+		"20261130": sampleIndexHeader(),
+	}, bodies: map[string]string{"/Archives/edgar/data/1234567/0001234567-26-000001.txt": sampleStartup}}
+	srv := fx.server()
+	defer srv.Close()
+	ms := &memStore{input: `{}`, state: &State{LastDate: "2026-11-25", Seen: map[string]string{}}}
+	// Selasa 1 Des -> window Kamis 26 (libur) s/d Senin 30
+	runWith(t, ms, srv.URL, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	got := strings.Join(fx.requestedIndexDates(), ",")
+	if got != "20261126,20261127,20261130" {
+		t.Errorf("index yang diminta salah (Sabtu/Minggu tidak boleh): %s", got)
+	}
+	if len(ms.items) != 1 || ms.state.LastDate != "2026-11-30" {
+		t.Errorf("items=%d lastDate=%q", len(ms.items), ms.state.LastDate)
+	}
+}
+
+// (e) Window yang berakhir di akhir pekan memajukan lastDate sampai hari terakhir window.
+func TestRun_WindowEndingOnWeekendAdvances(t *testing.T) {
+	fx := &secFixture{indexes: map[string]string{"20261127": sampleIndexHeader()}}
+	srv := fx.server()
+	defer srv.Close()
+	ms := &memStore{input: `{}`, state: &State{LastDate: "2026-11-26", Seen: map[string]string{}}}
+	// Senin 30 Nov 07:00 NY -> window Jumat 27 s/d Minggu 29
+	runWith(t, ms, srv.URL, time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC))
+	if ms.state.LastDate != "2026-11-29" {
+		t.Errorf("lastDate harus maju ke Minggu 11-29, dapat %q", ms.state.LastDate)
+	}
+	if got := strings.Join(fx.requestedIndexDates(), ","); got != "20261127" {
+		t.Errorf("hanya Jumat yang boleh diminta, dapat %s", got)
+	}
+}
+
+// (f) Window yang seluruhnya akhir pekan: bukan error, tidak ada request.
+func TestRun_WeekendOnlyWindow(t *testing.T) {
+	fx := &secFixture{}
+	srv := fx.server()
+	defer srv.Close()
+	ms := &memStore{input: `{}`, state: &State{LastDate: "2026-11-27", Seen: map[string]string{}}}
+	// Senin 30 Nov 07:00 NY -> window Sabtu 28 s/d Minggu 29
+	logs := runWith(t, ms, srv.URL, time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC))
+	if !strings.Contains(logs, "Tidak ada hari kerja baru") {
+		t.Errorf("log tidak ada hari kerja baru tidak muncul:\n%s", logs)
+	}
+	if n := len(fx.requestedIndexDates()); n != 0 {
+		t.Errorf("tidak boleh ada request index, dapat %d", n)
+	}
+	if ms.state.LastDate != "2026-11-29" {
+		t.Errorf("lastDate harus 2026-11-29, dapat %q", ms.state.LastDate)
+	}
+}
+
+// (g) Hari ditentukan menurut New York, bukan UTC.
+func TestRun_WeekendUsesNewYorkTime(t *testing.T) {
+	// Selasa 1 Des 03:00 UTC = Senin 30 Nov 22:00 NY. Menurut UTC "kemarin" = Senin (hari kerja,
+	// index di-request); menurut NY "kemarin" = Minggu, jadi window Sabtu-Minggu tanpa request.
+	fx := &secFixture{}
+	srv := fx.server()
+	defer srv.Close()
+	ms := &memStore{input: `{}`, state: &State{LastDate: "2026-11-27", Seen: map[string]string{}}}
+	runWith(t, ms, srv.URL, time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC))
+	if got := fx.requestedIndexDates(); len(got) != 0 {
+		t.Errorf("tidak boleh request (window NY = Sabtu-Minggu), dapat %v", got)
+	}
+	if ms.state.LastDate != "2026-11-29" {
+		t.Errorf("lastDate harus 2026-11-29 (Minggu NY), dapat %q", ms.state.LastDate)
+	}
+
+	// Sabtu 28 Nov 03:00 UTC = Jumat 27 Nov 22:00 NY: window berakhir Kamis 26 (libur,
+	// hari kerja terakhir -> belum terbit), jadi lastDate tetap.
+	fx2 := &secFixture{}
+	srv2 := fx2.server()
+	defer srv2.Close()
+	ms2 := &memStore{input: `{}`, state: &State{LastDate: "2026-11-25", Seen: map[string]string{}}}
+	runWith(t, ms2, srv2.URL, time.Date(2026, 11, 28, 3, 0, 0, 0, time.UTC))
+	if got := strings.Join(fx2.requestedIndexDates(), ","); got != "20261126" {
+		t.Errorf("hanya Kamis 26 yang boleh diminta, dapat %s", got)
+	}
+	if ms2.state.LastDate != "2026-11-25" {
+		t.Errorf("lastDate tidak boleh maju, dapat %q", ms2.state.LastDate)
 	}
 }
 

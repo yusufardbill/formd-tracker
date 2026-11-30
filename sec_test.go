@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -112,5 +115,69 @@ func TestSECRateLimit(t *testing.T) {
 	}
 	if el := time.Since(start); el < 140*time.Millisecond {
 		t.Errorf("4 request dengan interval 50ms harus >=150ms, hanya %v", el)
+	}
+}
+
+const s3Body = `<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>AccessDenied</Code><Message>Access Denied</Message><RequestId>R</RequestId><HostId>H</HostId></Error>`
+
+// SEC asli menjawab file yang tidak ada dengan 403 + XML S3 (gzip). Harus jadi (nil, 404, nil), tanpa retry.
+func TestSECGet_S3AccessDeniedIsNotFound(t *testing.T) {
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	zw.Write([]byte(s3Body))
+	zw.Close()
+	for name, gzipped := range map[string]bool{"plain": false, "gzip": true} {
+		var calls int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			atomic.AddInt32(&calls, 1)
+			w.Header().Set("Content-Type", "application/xml")
+			if gzipped {
+				w.Header().Set("Content-Encoding", "gzip")
+				w.WriteHeader(http.StatusForbidden)
+				w.Write(gz.Bytes())
+				return
+			}
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(s3Body))
+		}))
+		body, code, err := fastSEC(srv.URL).Get(context.Background(), "/Archives/edgar/daily-index/2026/QTR4/form.20261128.idx")
+		srv.Close()
+		if err != nil || code != 404 || body != nil {
+			t.Errorf("%s: mau (nil, 404, nil), dapat (%q, %d, %v)", name, body, code, err)
+		}
+		if calls != 1 {
+			t.Errorf("%s: tidak boleh retry, dapat %d request", name, calls)
+		}
+	}
+}
+
+// 403 lain tetap errBlocked, tanpa retry, dan pesannya mengarah ke User-Agent/batas request.
+func TestSECGet_OtherForbiddenIsBlocked(t *testing.T) {
+	cases := map[string]string{
+		"html rate":   "<html><body>Request Rate Threshold Exceeded</body></html>",
+		"html tool":   "<html><body>Your Request Originates from an Undeclared Automated Tool</body></html>",
+		"kosong":      "",
+		"S3 lain":     "<Error><Code>SignatureDoesNotMatch</Code></Error>",
+		"lewat batas": strings.Repeat("x", 8<<10) + s3Body, // penanda di luar 4 KB pertama tidak dibaca
+	}
+	for name, b := range cases {
+		var calls int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			atomic.AddInt32(&calls, 1)
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(b))
+		}))
+		_, code, err := fastSEC(srv.URL).Get(context.Background(), "/x")
+		srv.Close()
+		if !errors.Is(err, errBlocked) || code != 403 {
+			t.Errorf("%s: mau errBlocked/403, dapat %d %v", name, code, err)
+		}
+		if calls != 1 {
+			t.Errorf("%s: 403 tidak boleh di-retry, dapat %d request", name, calls)
+		}
+		if err != nil && !strings.Contains(err.Error(), "SEC_USER_AGENT") {
+			t.Errorf("%s: pesan harus menyebut SEC_USER_AGENT: %v", name, err)
+		}
 	}
 }

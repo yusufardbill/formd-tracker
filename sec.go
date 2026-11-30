@@ -59,7 +59,12 @@ func (s *SEC) wait(ctx context.Context) error {
 	return nil
 }
 
-// Get mengembalikan body dan status. 404 dikembalikan sebagai (nil, 404, nil).
+// File yang tidak ada di arsip SEC dijawab 403 dengan body XML gaya S3 (terverifikasi
+// untuk daily index hari Sabtu), bukan 404. 403 lain (rate limit, User-Agent) = errBlocked.
+const s3AccessDenied = "<Code>AccessDenied</Code>"
+
+// Get mengembalikan body dan status. File tidak ada (404, atau 403 S3 AccessDenied)
+// dikembalikan sebagai (nil, 404, nil).
 func (s *SEC) Get(ctx context.Context, path string) ([]byte, int, error) {
 	var lastErr error
 	for attempt := 1; attempt <= s.retries; attempt++ {
@@ -74,7 +79,11 @@ func (s *SEC) Get(ctx context.Context, path string) ([]byte, int, error) {
 
 		resp, err := s.hc.Do(req)
 		if err == nil {
-			body, rerr := io.ReadAll(io.LimitReader(resp.Body, 25<<20))
+			limit := int64(25 << 20)
+			if resp.StatusCode == http.StatusForbidden {
+				limit = 4 << 10 // cukup untuk mengenali body S3
+			}
+			body, rerr := io.ReadAll(io.LimitReader(resp.Body, limit))
 			resp.Body.Close()
 			switch {
 			case rerr != nil:
@@ -82,6 +91,8 @@ func (s *SEC) Get(ctx context.Context, path string) ([]byte, int, error) {
 			case resp.StatusCode == http.StatusOK:
 				return body, 200, nil
 			case resp.StatusCode == http.StatusNotFound:
+				return nil, 404, nil
+			case resp.StatusCode == http.StatusForbidden && bytes.Contains(body, []byte(s3AccessDenied)):
 				return nil, 404, nil
 			case resp.StatusCode == http.StatusForbidden:
 				return nil, 403, errBlocked

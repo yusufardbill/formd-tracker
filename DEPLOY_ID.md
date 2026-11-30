@@ -36,7 +36,8 @@ Hasil ada di `storage/datasets/default/*.json`. Cek:
 - Log tidak penuh `WARN ... entityName kosong` atau `blok <edgarSubmission> tidak ditemukan`.
 
 Kalau banyak WARN: ambil satu filing mentah (`https://www.sec.gov/Archives/edgar/data/<CIK>/<ACCESSION>.txt`),
-kirim ke gw, parser tinggal disesuaikan. Kalau SEC membalas 403: periksa User-Agent dan jangan naikkan rate.
+kirim ke gw, parser tinggal disesuaikan. Kalau run gagal dengan "SEC menjawab 403": periksa User-Agent dan jangan naikkan rate
+(403 untuk file yang tidak ada sudah ditangani sendiri, lihat bagian "Hari tanpa index" di bawah).
 Run akan sengaja gagal bila >50% filing gagal diparse, supaya data jelek tidak ikut dijual.
 
 ## Langkah 2: push ke Apify
@@ -97,6 +98,22 @@ Perubahan berikutnya juga **mengubah hasil dibanding versi sebelumnya** (jumlah 
   diketahui tetap lolos.
 - `excludeFunds` sekarang juga membuang filing yang `securityTypes`-nya memuat `pooled-investment-fund`, walaupun
   industrinya bukan "Pooled Investment Fund" (sebelumnya lolos).
+
+## Hari tanpa index (akhir pekan, libur, belum terbit)
+
+- **Terverifikasi (30 Nov 2026):** file yang tidak ada di arsip SEC (mis. `form.20261128.idx`, Sabtu) dijawab
+  **HTTP 403**, bukan 404, dengan body XML gaya S3 (dikirim gzip, dibuka otomatis oleh klien Go):
+  `<Error><Code>AccessDenied</Code><Message>Access Denied</Message>...</Error>`. Asumsi lama "tidak ada = 404" salah,
+  sehingga dulu run gagal di akhir pekan, hari libur, dan saat index hari terakhir belum terbit.
+- Sekarang `sec.go` membaca maks 4 KB body 403. Kalau ada `<Code>AccessDenied</Code>`, dianggap "file tidak ada"
+  (sama dengan 404). 403 lain (halaman HTML rate limit / "Undeclared Automated Tool", dst.) tetap menghentikan run
+  dengan pesan soal `SEC_USER_AGENT` dan batas request, tanpa retry.
+- **Akhir pekan dilewati tanpa request** (Sabtu/Minggu menurut waktu New York). Hari itu dianggap selesai dan
+  kosong, jadi state bisa maju melewatinya. Window yang isinya cuma akhir pekan mencatat "Tidak ada hari kerja baru".
+- **Hari libur dilewati**: index tidak ada pada hari kerja yang bukan hari kerja terakhir window = libur, dicatat
+  `YYYY-MM-DD: index tidak ada (hari libur?), dilewati`.
+- **Belum terbit**: index tidak ada pada hari kerja terakhir window = belum terbit; state tidak maju dan hari itu
+  dicoba lagi di run berikutnya. Kalau ternyata libur, run hari kerja berikutnya akan melewatinya.
 
 ## Struktur kode
 

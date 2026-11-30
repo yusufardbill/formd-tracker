@@ -101,6 +101,10 @@ func run(ctx context.Context, d deps) error {
 		return nil
 	}
 	d.log.Printf("Memproses %s s/d %s, maks %d item", start.Format("2006-01-02"), end.Format("2006-01-02"), limit)
+	lastWorkday, hasWorkday := lastWorkdayIn(start, end)
+	if !hasWorkday {
+		d.log.Println("Tidak ada hari kerja baru di window ini (akhir pekan), tidak ada request ke SEC.")
+	}
 
 	var (
 		pushed, attempted, failed  int
@@ -119,13 +123,21 @@ func run(ctx context.Context, d deps) error {
 days:
 	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
 		dayStr := day.Format("2006-01-02")
-		filings, complete, err := loadDay(ctx, d.sec, day, end)
+		// SEC tidak menerbitkan index di akhir pekan: selesai dan kosong, tanpa request.
+		if isWeekend(day) {
+			lastDone = dayStr
+			continue
+		}
+		filings, missing, err := loadDay(ctx, d.sec, day)
 		if err != nil {
 			return fmt.Errorf("index %s: %w", dayStr, err)
 		}
-		if !complete {
+		if missing && day.Equal(lastWorkday) {
 			d.log.Printf("Index %s belum terbit, dicoba lagi di run berikutnya", dayStr)
 			break
+		}
+		if missing {
+			d.log.Printf("%s: index tidak ada (hari libur?), dilewati", dayStr)
 		}
 
 		for _, f := range filings {
@@ -206,21 +218,35 @@ days:
 	return nil
 }
 
-// loadDay mengambil daftar Form D satu hari. complete=false bila index hari terakhir
-// belum terbit (404 pada hari kerja), supaya state tidak melompati hari itu.
-func loadDay(ctx context.Context, sec *SEC, day, end time.Time) ([]Filing, bool, error) {
+// loadDay mengambil daftar Form D satu hari. missing=true bila index tidak ada.
+// Pemanggil yang memutuskan: hari kerja terakhir window = belum terbit (jangan majukan
+// state), hari kerja yang lebih lama = hari libur (selesai dan kosong).
+func loadDay(ctx context.Context, sec *SEC, day time.Time) ([]Filing, bool, error) {
 	body, code, err := sec.Get(ctx, dailyIndexPath(day))
 	if err != nil {
 		return nil, false, err
 	}
 	if code == http.StatusNotFound {
-		wd := day.Weekday()
-		if day.Equal(end) && wd != time.Saturday && wd != time.Sunday {
-			return nil, false, nil
-		}
-		return nil, true, nil // akhir pekan atau hari libur
+		return nil, true, nil
 	}
-	return parseFormIndex(body), true, nil
+	return parseFormIndex(body), false, nil
+}
+
+// Tanggal di window adalah tanggal kalender New York (lihat computeWindow),
+// jadi Weekday() di sini sudah hari menurut New York.
+func isWeekend(day time.Time) bool {
+	wd := day.Weekday()
+	return wd == time.Saturday || wd == time.Sunday
+}
+
+// lastWorkdayIn mencari hari kerja (Senin-Jumat) terakhir dalam [start, end].
+func lastWorkdayIn(start, end time.Time) (time.Time, bool) {
+	for d := end; !d.Before(start); d = d.AddDate(0, 0, -1) {
+		if !isWeekend(d) {
+			return d, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // computeWindow menentukan rentang hari (tanggal waktu New York, inklusif).
